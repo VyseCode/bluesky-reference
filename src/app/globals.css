@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-bg-app: var(--bg-app);
+  --color-bg-panel: var(--bg-panel);
+  --color-bg-hover: var(--bg-hover);
+  --color-bg-active: var(--bg-active);
+  --color-bg-input: var(--bg-input);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-border-subtle: var(--border-subtle);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-like: var(--like);
+  --color-repost: var(--repost);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-sans);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+}
+
+:root {
+  color-scheme: light;
+  --bg-app: #ffffff;
+  --bg-panel: #f7f9fa;
+  --bg-hover: #f2f4f6;
+  --bg-active: #e8eef3;
+  --bg-input: #eff3f4;
+  --text-primary: #0f1419;
+  --text-secondary: #536471;
+  --text-muted: #8a99a8;
+  --border-subtle: #e3e8ee;
+  --accent: #0085ff;
+  --accent-hover: #0070dd;
+  --like: #f91880;
+  --repost: #00ba7c;
+  --danger: #f4212e;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(0, 133, 255, 0.25);
+}
+
+input,
+textarea,
+button,
+select {
+  font: inherit;
+}
+
+.atmos-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.atmos-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+.atmos-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes atmos-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+.atmos-pop {
+  animation: atmos-pop 0.15s ease-out;
+}
+
+@keyframes atmos-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.atmos-fade-in {
+  animation: atmos-fade-in 0.15s ease-out;
+}
+
+@keyframes atmos-heart-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.35);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.atmos-heart-pop {
+  animation: atmos-heart-pop 0.25s ease-out;
+}
+
+@keyframes atmos-shimmer {
+  from {
+    background-position: -400px 0;
+  }
+  to {
+    background-position: 400px 0;
+  }
+}
+.atmos-skeleton {
+  background: linear-gradient(90deg, var(--bg-hover) 25%, var(--bg-active) 50%, var(--bg-hover) 75%);
+  background-size: 800px 100%;
+  animation: atmos-shimmer 1.4s infinite linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atmos-pop,
+  .atmos-fade-in,
+  .atmos-heart-pop,
+  .atmos-skeleton {
+    animation: none;
+  }
+}
