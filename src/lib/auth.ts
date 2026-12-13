@@ -5,10 +5,15 @@ import { ApiError } from "@/lib/api";
 export const SESSION_COOKIE = "atmos_session";
 const SESSION_MAX_AGE = 60 * 60 * 24 * 7;
 
-const secret = new TextEncoder().encode(
-  process.env.JWT_SECRET ||
-    "atmos-dev-secret-change-me-please-32chars-minimum",
-);
+function sessionSecret(): Uint8Array {
+  const value = process.env.JWT_SECRET;
+  if (!value || value.length < 32) {
+    throw new Error("JWT_SECRET must be set to at least 32 characters (see .env.example).");
+  }
+  return new TextEncoder().encode(value);
+}
+
+const secret = sessionSecret();
 
 export type Session = {
   userId: string;
