@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { connectDB } from "../src/lib/db";
-import { User, Post, Follow, Like, Repost, Feed, StarterPack, ModList, Notification } from "../src/lib/models";
+import { User, Post, Follow, Like, Repost, Feed, FeedLike, StarterPack, StarterPackLike, ModList, Notification } from "../src/lib/models";
 
 const DEMO_PASSWORD = "Demo1234!";
 
@@ -327,6 +327,34 @@ async function main() {
       { upsert: true },
     );
   }
+  // Feed endorsements (issue #12): plausible like counts so discovery ranking
+  // and "top feeds this week" have something to show. Recent likes (last 7
+  // days) drive the weekly ranking; older ones only move the all-time count.
+  const feedLikeDefs: { feed: string; likers: string[]; recent: number }[] = [
+    { feed: "feed-photography", likers: ["maya.atmos.test", "ines.atmos.test", "yuki.atmos.test", "sam.atmos.test", "zoe.atmos.test", "priya.atmos.test"], recent: 4 },
+    { feed: "feed-science", likers: ["maya.atmos.test", "aisha.atmos.test", "elsa.atmos.test", "raj.atmos.test"], recent: 2 },
+    { feed: "feed-mine", likers: ["leo.atmos.test", "priya.atmos.test", "sam.atmos.test"], recent: 1 },
+  ];
+  for (const def of feedLikeDefs) {
+    const feed = await Feed.findOne({ seedKey: def.feed }).select("_id").lean();
+    if (!feed) continue;
+    for (let i = 0; i < def.likers.length; i++) {
+      const h = def.likers[i];
+      const seedKey = `feedlike-${def.feed}-${h}`;
+      const createdAt =
+        i < def.recent
+          ? new Date(now - Math.floor(rand() * 6 * 24 * 3600 * 1000) - 3600 * 1000)
+          : new Date(now - (8 + Math.floor(rand() * 20)) * 24 * 3600 * 1000);
+      await FeedLike.updateOne(
+        { seedKey },
+        { $setOnInsert: { seedKey, userId: users[h], feedId: feed._id, createdAt } },
+        { upsert: true },
+      );
+    }
+    const count = await FeedLike.countDocuments({ feedId: feed._id });
+    await Feed.updateOne({ _id: feed._id }, { $set: { likeCount: count } });
+  }
+
   // Maya pins her own feed by default.
   const mayaFeed = await Feed.findOne({ seedKey: "feed-mine" }).select("_id").lean();
   if (mayaFeed) {
@@ -367,6 +395,33 @@ async function main() {
       },
       { upsert: true },
     );
+  }
+
+  // Starter-pack endorsements (issue #12): same pattern as feeds.
+  const packLikeDefs: { pack: string; likers: string[] }[] = [
+    { pack: "pack-photographers", likers: ["maya.atmos.test", "ines.atmos.test", "yuki.atmos.test", "zoe.atmos.test"] },
+    { pack: "pack-builders", likers: ["maya.atmos.test", "priya.atmos.test", "raj.atmos.test"] },
+  ];
+  for (const def of packLikeDefs) {
+    const pack = await StarterPack.findOne({ seedKey: def.pack }).select("_id").lean();
+    if (!pack) continue;
+    for (const h of def.likers) {
+      const seedKey = `packlike-${def.pack}-${h}`;
+      await StarterPackLike.updateOne(
+        { seedKey },
+        {
+          $setOnInsert: {
+            seedKey,
+            userId: users[h],
+            packId: pack._id,
+            createdAt: new Date(now - Math.floor(rand() * 5 * 24 * 3600 * 1000) - 3600 * 1000),
+          },
+        },
+        { upsert: true },
+      );
+    }
+    const count = await StarterPackLike.countDocuments({ packId: pack._id });
+    await StarterPack.updateOne({ _id: pack._id }, { $set: { likeCount: count } });
   }
 
   // Moderation lists (maya has a starter mute list so the effect is visible).
@@ -422,7 +477,9 @@ async function main() {
     ["likes", Like],
     ["reposts", Repost],
     ["feeds", Feed],
+    ["feedLikes", FeedLike],
     ["starterPacks", StarterPack],
+    ["starterPackLikes", StarterPackLike],
     ["modLists", ModList],
     ["notifications", Notification],
   ] as const) {

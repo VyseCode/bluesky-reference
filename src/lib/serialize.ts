@@ -81,13 +81,18 @@ export function serializePost(
 
 export type SerializedPost = SerializedPostShape;
 
-export function serializeFeed(feed: FeedDoc & { _id: Types.ObjectId }, owner: PublicUser | null) {
+export function serializeFeed(
+  feed: FeedDoc & { _id: Types.ObjectId },
+  owner: PublicUser | null,
+  likedByMe = false,
+) {
   return {
     id: feed._id.toString(),
     name: feed.name,
     description: feed.description,
     rules: feed.rules,
     likeCount: feed.likeCount,
+    likedByMe,
     owner,
     createdAt: feed.createdAt.toISOString(),
   };
@@ -97,6 +102,7 @@ export function serializeStarterPack(
   pack: StarterPackDoc & { _id: Types.ObjectId },
   owner: PublicUser | null,
   members: PublicUser[],
+  likedByMe = false,
 ) {
   return {
     id: pack._id.toString(),
@@ -105,6 +111,8 @@ export function serializeStarterPack(
     owner,
     members,
     memberCount: pack.memberIds.length,
+    likeCount: pack.likeCount ?? 0,
+    likedByMe,
     createdAt: pack.createdAt.toISOString(),
   };
 }

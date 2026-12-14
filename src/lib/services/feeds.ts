@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/db";
-import { Post, Repost, Follow, Feed, User, type PostDoc, type FeedDoc } from "@/lib/models";
+import { Post, Repost, Follow, Feed, FeedLike, User, type PostDoc, type FeedDoc } from "@/lib/models";
 import { ApiError } from "@/lib/api";
 import { publish } from "@/lib/events";
 import { hydratePosts, loadUsersById } from "@/lib/services/hydration";
@@ -160,6 +160,21 @@ export async function queryFeedPosts(
   return { items, nextCursor: hasMore && last ? encodeCursor(last.createdAt, last._id.toString()) : null };
 }
 
+/** Batched viewer like-state for a set of feeds (one query, issue #12). */
+export async function loadViewerFeedLikes(
+  viewerId: string,
+  feedIds: Types.ObjectId[],
+): Promise<Set<string>> {
+  const liked = new Set<string>();
+  if (feedIds.length === 0) return liked;
+  await connectDB();
+  const rows = await FeedLike.find({ userId: viewerId, feedId: { $in: feedIds } })
+    .select("feedId")
+    .lean();
+  for (const r of rows) liked.add(r.feedId.toString());
+  return liked;
+}
+
 export async function listFeeds(viewerId: string) {
   await connectDB();
   const mine = (await Feed.find({ ownerId: viewerId })
@@ -167,15 +182,16 @@ export async function listFeeds(viewerId: string) {
     .select("name description rules likeCount ownerId createdAt")
     .lean()) as unknown as LeanFeed[];
   const others = (await Feed.find({ ownerId: { $ne: viewerId } })
-    .sort({ likeCount: -1, createdAt: -1 })
+    .sort({ likeCount: -1, createdAt: -1, _id: -1 })
     .limit(20)
     .select("name description rules likeCount ownerId createdAt")
     .lean()) as unknown as LeanFeed[];
   const owners = await loadUsersById([...mine, ...others].map((f) => f.ownerId));
   const viewer = await getUserById(viewerId);
   const pinned = new Set((viewer?.pinnedFeedIds ?? []).map((id) => id.toString()));
+  const likedByMe = await loadViewerFeedLikes(viewerId, [...mine, ...others].map((f) => f._id));
   const serialize = (f: LeanFeed) => ({
-    ...serializeFeed(f, owners.get(f.ownerId.toString()) ?? null),
+    ...serializeFeed(f, owners.get(f.ownerId.toString()) ?? null, likedByMe.has(f._id.toString())),
     mine: f.ownerId.toString() === viewerId,
     pinned: pinned.has(f._id.toString()),
   });
@@ -191,8 +207,9 @@ export async function getFeed(feedId: string, viewerId: string) {
   if (!feed) throw new ApiError("Feed not found.", 404, "not_found");
   const owners = await loadUsersById([feed.ownerId]);
   const viewer = await getUserById(viewerId);
+  const likedByMe = await loadViewerFeedLikes(viewerId, [feed._id]);
   return {
-    ...serializeFeed(feed, owners.get(feed.ownerId.toString()) ?? null),
+    ...serializeFeed(feed, owners.get(feed.ownerId.toString()) ?? null, likedByMe.has(feedId)),
     mine: feed.ownerId.toString() === viewerId,
     pinned: Boolean(viewer?.pinnedFeedIds?.some((id) => id.toString() === feedId)),
   };
@@ -236,6 +253,7 @@ export async function deleteFeed(feedId: string, requesterId: string) {
     throw new ApiError("Feed not found.", 404, "not_found");
   }
   await Feed.deleteOne({ _id: feedId });
+  await FeedLike.deleteMany({ feedId });
   await User.updateMany({ pinnedFeedIds: feedId }, { $pull: { pinnedFeedIds: feedId } });
   publish({ type: "feed.deleted", entity: "feed", entityId: feedId, actorId: requesterId, occurredAt: new Date().toISOString() });
   return { deleted: true };
@@ -257,6 +275,81 @@ export async function togglePinFeed(feedId: string, viewerId: string) {
   return { pinned: true };
 }
 
+/**
+ * Toggle a feed endorsement (issue #12). Mirrors toggleLike: unique
+ * {userId, feedId} row + atomic $inc/$dec on the denormalized counter
+ * (floored at 0). Self-likes are allowed and never notify, matching the
+ * post self-like convention.
+ */
+export async function toggleFeedLike(feedId: string, userId: string) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(feedId)) throw new ApiError("Feed not found.", 404, "not_found");
+  const feed = await Feed.findById(feedId).select("likeCount").lean();
+  if (!feed) throw new ApiError("Feed not found.", 404, "not_found");
+  const existing = await FeedLike.findOne({ userId, feedId });
+  if (existing) {
+    await FeedLike.deleteOne({ _id: existing._id });
+    const updated = await Feed.findOneAndUpdate(
+      { _id: feedId, likeCount: { $gt: 0 } },
+      { $inc: { likeCount: -1 } },
+      { new: true },
+    )
+      .select("likeCount")
+      .lean();
+    const likeCount = updated ? updated.likeCount : 0;
+    publish({ type: "feed.unliked", entity: "feed", entityId: feedId, actorId: userId, occurredAt: new Date().toISOString() });
+    return { liked: false, likeCount };
+  }
+  await FeedLike.create({ userId, feedId });
+  const updated = await Feed.findByIdAndUpdate(feedId, { $inc: { likeCount: 1 } }, { new: true })
+    .select("likeCount")
+    .lean();
+  publish({ type: "feed.liked", entity: "feed", entityId: feedId, actorId: userId, occurredAt: new Date().toISOString() });
+  return { liked: true, likeCount: updated?.likeCount ?? feed.likeCount + 1 };
+}
+
+/**
+ * "Top feeds this week": feeds ranked by endorsements cast in the last 7
+ * days (FeedLike timestamps), tie-broken by all-time likeCount then recency.
+ * Deleted feeds drop out because the join only matches live Feed rows.
+ */
+export async function getTopFeeds(viewerId: string, limitRaw: string | null) {
+  await connectDB();
+  const limit = clampLimit(limitRaw, 5);
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const recent = await FeedLike.find({ createdAt: { $gte: since } })
+    .select("feedId")
+    .lean();
+  const counts = new Map<string, number>();
+  for (const r of recent) {
+    const key = r.feedId.toString();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  if (counts.size === 0) return [];
+  const feeds = (await Feed.find({ _id: { $in: [...counts.keys()] } })
+    .select("name description rules likeCount ownerId createdAt")
+    .lean()) as unknown as LeanFeed[];
+  const owners = await loadUsersById(feeds.map((f) => f.ownerId));
+  const likedByMe = await loadViewerFeedLikes(viewerId, feeds.map((f) => f._id));
+  return feeds
+    .map((f) => ({
+      feed: f,
+      recentLikes: counts.get(f._id.toString()) ?? 0,
+    }))
+    .sort(
+      (a, b) =>
+        b.recentLikes - a.recentLikes ||
+        b.feed.likeCount - a.feed.likeCount ||
+        b.feed.createdAt.getTime() - a.feed.createdAt.getTime(),
+    )
+    .slice(0, limit)
+    .map(({ feed, recentLikes }) => ({
+      ...serializeFeed(feed, owners.get(feed.ownerId.toString()) ?? null, likedByMe.has(feed._id.toString())),
+      mine: feed.ownerId.toString() === viewerId,
+      recentLikes,
+    }));
+}
+
 export async function getPinnedFeeds(viewerId: string) {
   await connectDB();
   const viewer = await getUserById(viewerId);
@@ -266,11 +359,18 @@ export async function getPinnedFeeds(viewerId: string) {
     .select("name description rules likeCount ownerId createdAt")
     .lean()) as unknown as LeanFeed[];
   const owners = await loadUsersById(feeds.map((f) => f.ownerId));
+  const likedByMe = await loadViewerFeedLikes(viewerId, feeds.map((f) => f._id));
   const byId = new Map(feeds.map((f) => [f._id.toString(), f]));
   return ids
     .map((id) => byId.get(id.toString()))
     .filter(Boolean)
-    .map((f) => serializeFeed(f as LeanFeed, owners.get((f as LeanFeed).ownerId.toString()) ?? null));
+    .map((f) =>
+      serializeFeed(
+        f as LeanFeed,
+        owners.get((f as LeanFeed).ownerId.toString()) ?? null,
+        likedByMe.has((f as LeanFeed)._id.toString()),
+      ),
+    );
 }
 
 export async function getTrends(limitRaw: string | null) {

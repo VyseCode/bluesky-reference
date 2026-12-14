@@ -56,6 +56,7 @@ export type Feed = {
   description: string;
   rules: FeedRules;
   likeCount: number;
+  likedByMe?: boolean;
   owner: PublicUser | null;
   mine?: boolean;
   pinned?: boolean;
@@ -69,6 +70,8 @@ export type StarterPack = {
   owner: PublicUser | null;
   members: PublicUser[];
   memberCount: number;
+  likeCount?: number;
+  likedByMe?: boolean;
   mine?: boolean;
   alreadyFollowing?: number;
   createdAt: string;

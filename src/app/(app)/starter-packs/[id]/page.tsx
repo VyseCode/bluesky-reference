@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { apiGet, apiPost } from "@/lib/api-client";
 import type { MeUser, StarterPack } from "@/lib/types";
-import { Avatar, Button, ErrorState, SkeletonPost, useToasts, Toasts } from "@/components/ui/primitives";
-import { BackIcon, CheckIcon, PackIcon } from "@/components/icons";
+import { Avatar, Button, ErrorState, SkeletonPost, formatCount, useToasts, Toasts } from "@/components/ui/primitives";
+import { BackIcon, CheckIcon, HeartIcon, PackIcon } from "@/components/icons";
 
 export default function StarterPackDetailPage() {
   const params = useParams<{ id: string }>();
@@ -49,6 +49,20 @@ export default function StarterPackDetailPage() {
       window.clearTimeout(t);
     };
   }, [load]);
+
+  const toggleLike = async () => {
+    if (!pack) return;
+    const prevLiked = Boolean(pack.likedByMe);
+    const prevCount = pack.likeCount ?? 0;
+    setPack({ ...pack, likedByMe: !prevLiked, likeCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)) });
+    try {
+      const res = await apiPost<{ liked: boolean; likeCount: number }>(`/api/starter-packs/${pack.id}/like`);
+      setPack((prev) => (prev ? { ...prev, likedByMe: res.liked, likeCount: res.likeCount } : prev));
+    } catch (err) {
+      setPack((prev) => (prev ? { ...prev, likedByMe: prevLiked, likeCount: prevCount } : prev));
+      push(err instanceof Error ? err.message : "Could not update like.", "error");
+    }
+  };
 
   const followAll = async () => {
     if (!pack) return;
@@ -126,6 +140,15 @@ export default function StarterPackDetailPage() {
             <p className="mt-1 text-[13px] text-text-muted">
               {pack.memberCount} people · created by {pack.owner ? `@${pack.owner.handle}` : "someone"}
             </p>
+            <button
+              type="button"
+              aria-label={pack.likedByMe ? "Unlike starter pack" : "Like starter pack"}
+              aria-pressed={Boolean(pack.likedByMe)}
+              onClick={toggleLike}
+              className={`mt-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[13px] transition-colors hover:text-like ${pack.likedByMe ? "text-like" : "text-text-secondary"}`}
+            >
+              <HeartIcon size={15} filled={Boolean(pack.likedByMe)} /> {formatCount(pack.likeCount ?? 0)} likes
+            </button>
           </div>
         </div>
 

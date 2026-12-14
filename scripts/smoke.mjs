@@ -167,6 +167,30 @@ async function main() {
   r = await req("POST", `/api/feeds/${feedId}/pin`);
   assert(r.status === 200 && r.json.data.pinned === false, "unpin feed");
 
+  // Feed likes (issue #12): toggle, count moves, likedByMe hydrates, top ranking.
+  r = await req("POST", `/api/feeds/${feedId}/like`);
+  assert(r.status === 200 && r.json.data.liked === true && r.json.data.likeCount === 1, "like feed", `got ${r.status} ${r.text}`);
+  r = await req("GET", `/api/feeds/${feedId}`);
+  assert(r.json.data.feed.likedByMe === true && r.json.data.feed.likeCount === 1, "feed detail shows likedByMe + count");
+  r = await req("GET", "/api/feeds/top?limit=5");
+  assert(r.status === 200 && Array.isArray(r.json.data.feeds), "top feeds 200");
+  assert(r.json.data.feeds.some((f) => f.id === feedId && f.recentLikes >= 1), "liked feed appears in top feeds this week");
+  r = await req("POST", `/api/feeds/${feedId}/like`);
+  assert(r.status === 200 && r.json.data.liked === false && r.json.data.likeCount === 0, "unlike feed (count floored at 0)");
+  r = await req("POST", "/api/feeds/507f1f77bcf86cd799439099/like");
+  assert(r.status === 404, "like missing feed 404", `got ${r.status}`);
+
+  // Starter-pack likes (issue #12): toggle + hydrated state on list.
+  r = await req("GET", "/api/starter-packs");
+  const packForLike = r.json.data.packs[0];
+  const packBefore = packForLike.likeCount ?? 0;
+  const packWasLiked = Boolean(packForLike.likedByMe);
+  r = await req("POST", `/api/starter-packs/${packForLike.id}/like`);
+  assert(r.status === 200 && typeof r.json.data.liked === "boolean", "toggle starter pack like");
+  assert(r.json.data.likeCount === packBefore + (packWasLiked ? -1 : 1), "pack likeCount moves by one");
+  r = await req("POST", `/api/starter-packs/${packForLike.id}/like`);
+  assert(r.status === 200 && r.json.data.likeCount === packBefore, "pack like toggles back");
+
   // Feed with no rules 400
   r = await req("POST", "/api/feeds", {
     name: "Empty rules",
