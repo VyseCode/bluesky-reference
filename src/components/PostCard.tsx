@@ -10,6 +10,7 @@ import {
   ReplyIcon,
   RepostIcon,
   HeartIcon,
+  BookmarkIcon,
   ViewsIcon,
   ChartIcon,
   QuoteIcon,
@@ -63,6 +64,7 @@ export function PostCard({
   const [likes, setLikes] = useState(post.likesCount);
   const [reposted, setReposted] = useState(post.repostedByMe);
   const [reposts, setReposts] = useState(post.repostsCount);
+  const [bookmarked, setBookmarked] = useState(post.bookmarkedByMe);
   const [menuOpen, setMenuOpen] = useState(false);
   const [heartPop, setHeartPop] = useState(false);
   const author = post.author;
@@ -107,6 +109,24 @@ export function PostCard({
       setReposted(prev);
       setReposts(prevCount);
       showToast?.(err instanceof Error ? err.message : "Could not update repost.", "error");
+    }
+  };
+
+  const toggleBookmark = async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const prev = bookmarked;
+    setBookmarked(!bookmarked);
+    try {
+      const res = await apiPost<{ bookmarked: boolean }>(`/api/posts/${post.id}/bookmark`);
+      setBookmarked(res.bookmarked);
+      onChanged?.({ ...post, bookmarkedByMe: res.bookmarked });
+      if (res.bookmarked !== prev) {
+        showToast?.(res.bookmarked ? "Added to your bookmarks." : "Removed from your bookmarks.");
+      }
+    } catch (err) {
+      setBookmarked(prev);
+      showToast?.(err instanceof Error ? err.message : "Could not update bookmark.", "error");
     }
   };
 
@@ -299,6 +319,20 @@ export function PostCard({
                 <ChartIcon size={17} />
               </span>
             </button>
+            {meId ? (
+              <button
+                type="button"
+                aria-label={bookmarked ? "Remove bookmark" : "Bookmark"}
+                aria-pressed={bookmarked}
+                title={bookmarked ? "Remove bookmark" : "Bookmark (private)"}
+                className={`group flex items-center rounded-full py-1 pl-1 pr-2 transition-colors hover:text-accent ${bookmarked ? "text-accent" : ""}`}
+                onClick={toggleBookmark}
+              >
+                <span className="rounded-full p-1.5 transition-colors group-hover:bg-accent/10">
+                  <BookmarkIcon size={17} filled={bookmarked} />
+                </span>
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

@@ -51,13 +51,14 @@ export type SerializedPostShape = {
   viewsCount: number;
   likedByMe: boolean;
   repostedByMe: boolean;
+  bookmarkedByMe: boolean;
   createdAt: string;
 };
 
 export function serializePost(
   post: PostDoc & { _id: Types.ObjectId },
   author: PublicUser | null,
-  viewer: { liked: boolean; reposted: boolean },
+  viewer: { liked: boolean; reposted: boolean; bookmarked?: boolean },
   quote: SerializedPostShape | null = null,
 ): SerializedPostShape {
   return {
@@ -75,6 +76,7 @@ export function serializePost(
     viewsCount: post.viewsCount,
     likedByMe: viewer.liked,
     repostedByMe: viewer.reposted,
+    bookmarkedByMe: viewer.bookmarked ?? false,
     createdAt: post.createdAt.toISOString(),
   };
 }

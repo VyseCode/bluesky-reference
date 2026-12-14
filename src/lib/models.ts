@@ -94,6 +94,22 @@ repostSchema.index({ userId: 1, createdAt: -1, _id: -1 });
 export type RepostDoc = InferSchemaType<typeof repostSchema>;
 export const Repost = (models.Repost as Model<RepostDoc>) ?? model<RepostDoc>("Repost", repostSchema);
 
+// Private saved posts. Deliberately mirrors Like/Repost, but bookmarks are
+// never counted, notified, or exposed to anyone but the owner (issue #2).
+const bookmarkSchema = new Schema(
+  {
+    seedKey: { type: String, unique: true, sparse: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    postId: { type: Schema.Types.ObjectId, ref: "Post", required: true },
+  },
+  { timestamps: true, strict: true },
+);
+bookmarkSchema.index({ userId: 1, postId: 1 }, { unique: true });
+bookmarkSchema.index({ userId: 1, createdAt: -1, _id: -1 });
+export type BookmarkDoc = InferSchemaType<typeof bookmarkSchema>;
+export const Bookmark =
+  (models.Bookmark as Model<BookmarkDoc>) ?? model<BookmarkDoc>("Bookmark", bookmarkSchema);
+
 const feedSchema = new Schema(
   {
     seedKey: { type: String, unique: true, sparse: true },

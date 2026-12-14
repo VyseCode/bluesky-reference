@@ -12,7 +12,7 @@ import {
   handleSchema,
 } from "../src/lib/schemas";
 import { encodeCursor, decodeCursor, clampLimit, escapeRegex } from "../src/lib/pagination";
-import { publicUser, meUser } from "../src/lib/serialize";
+import { publicUser, meUser, serializePost } from "../src/lib/serialize";
 
 describe("handle schema", () => {
   it("accepts dotted handles", () => {
@@ -208,5 +208,35 @@ describe("serialization never leaks secrets", () => {
     const me = meUser(fakeUser);
     assert.equal(me.email, "maya@atmos.test");
     assert.equal("password" in me, false);
+  });
+});
+
+describe("bookmark serialization stays private (issue #2)", () => {
+  const fakePost = {
+    _id: { toString: () => "507f1f77bcf86cd799439012" },
+    text: "saved for later",
+    authorId: { toString: () => "507f1f77bcf86cd799439011" },
+    replyToId: null,
+    quoteOfId: null,
+    imageUrl: null,
+    imageAlt: "",
+    likesCount: 4,
+    repostsCount: 1,
+    repliesCount: 2,
+    viewsCount: 9,
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  } as never;
+
+  it("exposes bookmarkedByMe to the owner viewer only via the viewer flag", () => {
+    const mine = serializePost(fakePost, null, { liked: false, reposted: false, bookmarked: true });
+    assert.equal(mine.bookmarkedByMe, true);
+    const theirs = serializePost(fakePost, null, { liked: false, reposted: false });
+    assert.equal(theirs.bookmarkedByMe, false);
+  });
+
+  it("never exposes a public bookmark count", () => {
+    const out = serializePost(fakePost, null, { liked: true, reposted: true, bookmarked: true });
+    assert.equal("bookmarksCount" in out, false);
+    assert.equal("bookmarkCount" in out, false);
   });
 });

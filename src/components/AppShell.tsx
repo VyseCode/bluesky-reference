@@ -21,6 +21,7 @@ import {
   SettingsIcon,
   MoreIcon,
   PlusIcon,
+  BookmarkIcon,
 } from "@/components/icons";
 
 type NavItem = {
@@ -100,7 +101,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     { href: "/lists", label: "Moderation lists", icon: () => <ListIcon size={26} /> },
     { href: "/starter-packs", label: "Starter packs", icon: () => <PackIcon size={26} /> },
     ...(me
-      ? [{ href: `/profile/${encodeURIComponent(me.handle)}`, label: "Profile", icon: () => <ProfileIcon size={26} /> }]
+      ? [
+          { href: "/bookmarks", label: "Bookmarks", icon: () => <BookmarkIcon size={26} /> },
+          { href: `/profile/${encodeURIComponent(me.handle)}`, label: "Profile", icon: () => <ProfileIcon size={26} /> },
+        ]
       : []),
     { href: "/settings", label: "Settings", icon: () => <SettingsIcon size={26} /> },
   ];
@@ -172,6 +176,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div role="menu" className="atmos-pop absolute bottom-full left-0 z-30 mb-2 w-64 overflow-hidden rounded-2xl border border-border-subtle bg-white py-1.5 shadow-xl">
                 <Link href={`/profile/${encodeURIComponent(me.handle)}`} role="menuitem" className="block px-4 py-2.5 text-[15px] hover:bg-bg-hover" onClick={() => setMenuOpen(false)}>
                   View profile
+                </Link>
+                <Link href="/bookmarks" role="menuitem" className="block px-4 py-2.5 text-[15px] hover:bg-bg-hover" onClick={() => setMenuOpen(false)}>
+                  Bookmarks
                 </Link>
                 <Link href="/settings" role="menuitem" className="block px-4 py-2.5 text-[15px] hover:bg-bg-hover" onClick={() => setMenuOpen(false)}>
                   Settings

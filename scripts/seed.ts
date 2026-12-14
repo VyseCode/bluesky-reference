@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { connectDB } from "../src/lib/db";
-import { User, Post, Follow, Like, Repost, Feed, StarterPack, ModList, Notification } from "../src/lib/models";
+import { User, Post, Follow, Like, Repost, Bookmark, Feed, StarterPack, ModList, Notification } from "../src/lib/models";
 
 const DEMO_PASSWORD = "Demo1234!";
 
@@ -275,6 +275,32 @@ async function main() {
     }
   }
 
+  // Private bookmarks (issue #2): maya saves a few posts for later. These are
+  // owner-only — no counters, no notifications — so nothing else to recompute.
+  const bookmarkDefs: { user: string; postIdx: number; hoursAgo: number }[] = [
+    { user: "maya.atmos.test", postIdx: 0, hoursAgo: 2 },
+    { user: "maya.atmos.test", postIdx: 5, hoursAgo: 26 },
+    { user: "maya.atmos.test", postIdx: 12, hoursAgo: 50 },
+    { user: "leo.atmos.test", postIdx: 3, hoursAgo: 8 },
+  ];
+  for (const b of bookmarkDefs) {
+    const postId = postIds[b.postIdx];
+    if (!postId) continue;
+    const seedKey = `bookmark-${b.user}-${postId}`;
+    await Bookmark.updateOne(
+      { seedKey },
+      {
+        $setOnInsert: {
+          seedKey,
+          userId: users[b.user],
+          postId,
+          createdAt: new Date(now - b.hoursAgo * 3600 * 1000),
+        },
+      },
+      { upsert: true },
+    );
+  }
+
   // Recompute denormalized counters from source collections (idempotent repair).
   for (const u of USERS) {
     const uid = users[u.handle];
@@ -421,6 +447,7 @@ async function main() {
     ["follows", Follow],
     ["likes", Like],
     ["reposts", Repost],
+    ["bookmarks", Bookmark],
     ["feeds", Feed],
     ["starterPacks", StarterPack],
     ["modLists", ModList],
