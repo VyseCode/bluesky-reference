@@ -12,7 +12,7 @@ import {
   handleSchema,
 } from "../src/lib/schemas";
 import { encodeCursor, decodeCursor, clampLimit, escapeRegex } from "../src/lib/pagination";
-import { publicUser, meUser } from "../src/lib/serialize";
+import { publicUser, meUser, serializeFeed, serializeStarterPack } from "../src/lib/serialize";
 
 describe("handle schema", () => {
   it("accepts dotted handles", () => {
@@ -208,5 +208,41 @@ describe("serialization never leaks secrets", () => {
     const me = meUser(fakeUser);
     assert.equal(me.email, "maya@atmos.test");
     assert.equal("password" in me, false);
+  });
+});
+
+describe("feed + starter-pack like serialization (issue #12)", () => {
+  const fakeFeed = {
+    _id: { toString: () => "507f1f77bcf86cd799439013" },
+    name: "Photography finds",
+    description: "",
+    rules: { keywords: ["film"], keywordMode: "any", includeFollowed: false, minLikes: 0, sort: "new" },
+    likeCount: 7,
+    ownerId: { toString: () => "507f1f77bcf86cd799439011" },
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  } as never;
+
+  it("serializeFeed carries likeCount and likedByMe", () => {
+    const liked = serializeFeed(fakeFeed, null, true);
+    assert.equal(liked.likeCount, 7);
+    assert.equal(liked.likedByMe, true);
+    const plain = serializeFeed(fakeFeed, null);
+    assert.equal(plain.likedByMe, false);
+  });
+
+  it("serializeStarterPack carries likeCount and likedByMe", () => {
+    const fakePack = {
+      _id: { toString: () => "507f1f77bcf86cd799439014" },
+      name: "Indie photographers",
+      description: "",
+      ownerId: { toString: () => "507f1f77bcf86cd799439011" },
+      memberIds: [],
+      likeCount: 3,
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    } as never;
+    const out = serializeStarterPack(fakePack, null, [], true);
+    assert.equal(out.likeCount, 3);
+    assert.equal(out.likedByMe, true);
+    assert.equal(out.memberCount, 0);
   });
 });
