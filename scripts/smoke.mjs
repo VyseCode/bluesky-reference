@@ -111,6 +111,30 @@ async function main() {
   r = await req("POST", `/api/posts/${myPostId}/repost`);
   assert(r.status === 200 && r.json.data.reposted === false, "unrepost post");
 
+  // Private bookmarks (issue #2): toggle on, list, privacy, toggle off.
+  r = await req("POST", `/api/posts/${myPostId}/bookmark`);
+  assert(r.status === 200 && r.json.data.bookmarked === true, "bookmark post");
+  assert(!("bookmarksCount" in r.json.data) && !("bookmarkCount" in r.json.data), "bookmark response has no public count");
+  r = await req("GET", "/api/users/me/bookmarks?limit=50");
+  assert(r.status === 200 && r.json.data.items.some((p) => p.id === myPostId), "bookmarked post listed for owner");
+  const saved = r.json.data.items.find((p) => p.id === myPostId);
+  assert(saved.bookmarkedByMe === true, "bookmarkedByMe true in owner's list");
+  // Bookmarking must not notify the author (self-bookmark here) nor move public counters.
+  r = await req("GET", `/api/posts/${myPostId}`);
+  assert(r.json.data.post.likesCount === 0 && r.json.data.post.repostsCount === 0, "bookmark does not affect like/repost counts");
+  r = await req("POST", `/api/posts/${myPostId}/bookmark`);
+  assert(r.status === 200 && r.json.data.bookmarked === false, "unbookmark post");
+  r = await req("GET", "/api/users/me/bookmarks?limit=50");
+  assert(!r.json.data.items.some((p) => p.id === myPostId), "unbookmarked post gone from list");
+  // Bookmarking a missing post 404s; unauthenticated bookmark 401s.
+  r = await req("POST", "/api/posts/507f1f77bcf86cd799439099/bookmark");
+  assert(r.status === 404, "bookmark missing post 404", `got ${r.status}`);
+  const savedCookie2 = cookie;
+  cookie = "";
+  r = await req("POST", `/api/posts/${myPostId}/bookmark`, undefined, false);
+  assert(r.status === 401, "unauthenticated bookmark 401");
+  cookie = savedCookie2;
+
   // Reply
   r = await req("POST", "/api/posts", { text: "Smoke reply", replyToId: myPostId });
   assert(r.status === 201, "create reply 201");
