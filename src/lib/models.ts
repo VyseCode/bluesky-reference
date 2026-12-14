@@ -112,8 +112,27 @@ const feedSchema = new Schema(
   { timestamps: true, strict: true },
 );
 feedSchema.index({ ownerId: 1, createdAt: -1, _id: -1 });
+feedSchema.index({ likeCount: -1, createdAt: -1, _id: -1 });
 export type FeedDoc = InferSchemaType<typeof feedSchema>;
 export const Feed = (models.Feed as Model<FeedDoc>) ?? model<FeedDoc>("Feed", feedSchema);
+
+// Feed endorsements (issue #12). Mirrors Like; `likeCount` on Feed is the
+// denormalized counter, kept in sync by the toggle service. Timestamps power
+// the "top feeds this week" ranking.
+const feedLikeSchema = new Schema(
+  {
+    seedKey: { type: String, unique: true, sparse: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    feedId: { type: Schema.Types.ObjectId, ref: "Feed", required: true },
+  },
+  { timestamps: true, strict: true },
+);
+feedLikeSchema.index({ userId: 1, feedId: 1 }, { unique: true });
+feedLikeSchema.index({ feedId: 1, createdAt: -1 });
+feedLikeSchema.index({ createdAt: -1 });
+export type FeedLikeDoc = InferSchemaType<typeof feedLikeSchema>;
+export const FeedLike =
+  (models.FeedLike as Model<FeedLikeDoc>) ?? model<FeedLikeDoc>("FeedLike", feedLikeSchema);
 
 const starterPackSchema = new Schema(
   {
@@ -122,14 +141,33 @@ const starterPackSchema = new Schema(
     name: { type: String, required: true, trim: true, maxlength: 60 },
     description: { type: String, default: "", trim: true, maxlength: 300 },
     memberIds: { type: [Schema.Types.ObjectId], default: [] },
+    likeCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true, strict: true },
 );
 starterPackSchema.index({ ownerId: 1, createdAt: -1, _id: -1 });
+starterPackSchema.index({ likeCount: -1, createdAt: -1, _id: -1 });
 export type StarterPackDoc = InferSchemaType<typeof starterPackSchema>;
 export const StarterPack =
   (models.StarterPack as Model<StarterPackDoc>) ??
   model<StarterPackDoc>("StarterPack", starterPackSchema);
+
+// Starter-pack endorsements (issue #12) — same pattern as FeedLike.
+const starterPackLikeSchema = new Schema(
+  {
+    seedKey: { type: String, unique: true, sparse: true },
+    userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    packId: { type: Schema.Types.ObjectId, ref: "StarterPack", required: true },
+  },
+  { timestamps: true, strict: true },
+);
+starterPackLikeSchema.index({ userId: 1, packId: 1 }, { unique: true });
+starterPackLikeSchema.index({ packId: 1, createdAt: -1 });
+starterPackLikeSchema.index({ createdAt: -1 });
+export type StarterPackLikeDoc = InferSchemaType<typeof starterPackLikeSchema>;
+export const StarterPackLike =
+  (models.StarterPackLike as Model<StarterPackLikeDoc>) ??
+  model<StarterPackLikeDoc>("StarterPackLike", starterPackLikeSchema);
 
 const modListSchema = new Schema(
   {

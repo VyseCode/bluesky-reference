@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { connectDB } from "@/lib/db";
 import {
   StarterPack,
+  StarterPackLike,
   ModList,
   Notification,
   User,
@@ -21,20 +22,37 @@ type LeanPack = StarterPackDoc & { _id: Types.ObjectId };
 type LeanList = ModListDoc & { _id: Types.ObjectId };
 type LeanNotif = NotificationDoc & { _id: Types.ObjectId };
 
+/** Batched viewer like-state for a set of starter packs (one query, issue #12). */
+export async function loadViewerPackLikes(
+  viewerId: string,
+  packIds: Types.ObjectId[],
+): Promise<Set<string>> {
+  const liked = new Set<string>();
+  if (packIds.length === 0) return liked;
+  await connectDB();
+  const rows = await StarterPackLike.find({ userId: viewerId, packId: { $in: packIds } })
+    .select("packId")
+    .lean();
+  for (const r of rows) liked.add(r.packId.toString());
+  return liked;
+}
+
 export async function listStarterPacks(viewerId: string) {
   await connectDB();
   const packs = (await StarterPack.find({})
-    .sort({ createdAt: -1, _id: -1 })
+    .sort({ likeCount: -1, createdAt: -1, _id: -1 })
     .limit(50)
-    .select("name description ownerId memberIds createdAt")
+    .select("name description ownerId memberIds likeCount createdAt")
     .lean()) as unknown as LeanPack[];
   const allIds = packs.flatMap((p) => [p.ownerId, ...p.memberIds]);
   const users = await loadUsersById(allIds);
+  const likedByMe = await loadViewerPackLikes(viewerId, packs.map((p) => p._id));
   return packs.map((p) => ({
     ...serializeStarterPack(
       p,
       users.get(p.ownerId.toString()) ?? null,
       p.memberIds.map((id) => users.get(id.toString())).filter(Boolean) as never[],
+      likedByMe.has(p._id.toString()),
     ),
     mine: p.ownerId.toString() === viewerId,
   }));
@@ -44,10 +62,11 @@ export async function getStarterPack(packId: string, viewerId: string) {
   await connectDB();
   if (!Types.ObjectId.isValid(packId)) throw new ApiError("Starter pack not found.", 404, "not_found");
   const pack = (await StarterPack.findById(packId)
-    .select("name description ownerId memberIds createdAt")
+    .select("name description ownerId memberIds likeCount createdAt")
     .lean()) as LeanPack | null;
   if (!pack) throw new ApiError("Starter pack not found.", 404, "not_found");
   const users = await loadUsersById([pack.ownerId, ...pack.memberIds]);
+  const likedByMe = await loadViewerPackLikes(viewerId, [pack._id]);
   const followingSet = new Set<string>();
   if (pack.memberIds.length > 0) {
     const follows = await Follow.find({ followerId: viewerId, followingId: { $in: pack.memberIds } })
@@ -60,10 +79,41 @@ export async function getStarterPack(packId: string, viewerId: string) {
       pack,
       users.get(pack.ownerId.toString()) ?? null,
       pack.memberIds.map((id) => users.get(id.toString())).filter(Boolean) as never[],
+      likedByMe.has(packId),
     ),
     mine: pack.ownerId.toString() === viewerId,
     alreadyFollowing: pack.memberIds.filter((id) => followingSet.has(id.toString())).length,
   };
+}
+
+/**
+ * Toggle a starter-pack endorsement (issue #12) — same pattern as feeds:
+ * unique {userId, packId} row + atomic counter move, floored at 0.
+ */
+export async function toggleStarterPackLike(packId: string, userId: string) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(packId)) throw new ApiError("Starter pack not found.", 404, "not_found");
+  const pack = await StarterPack.findById(packId).select("likeCount").lean();
+  if (!pack) throw new ApiError("Starter pack not found.", 404, "not_found");
+  const existing = await StarterPackLike.findOne({ userId, packId });
+  if (existing) {
+    await StarterPackLike.deleteOne({ _id: existing._id });
+    const updated = await StarterPack.findOneAndUpdate(
+      { _id: packId, likeCount: { $gt: 0 } },
+      { $inc: { likeCount: -1 } },
+      { new: true },
+    )
+      .select("likeCount")
+      .lean();
+    publish({ type: "starterpack.unliked", entity: "starterPack", entityId: packId, actorId: userId, occurredAt: new Date().toISOString() });
+    return { liked: false, likeCount: updated ? updated.likeCount : 0 };
+  }
+  await StarterPackLike.create({ userId, packId });
+  const updated = await StarterPack.findByIdAndUpdate(packId, { $inc: { likeCount: 1 } }, { new: true })
+    .select("likeCount")
+    .lean();
+  publish({ type: "starterpack.liked", entity: "starterPack", entityId: packId, actorId: userId, occurredAt: new Date().toISOString() });
+  return { liked: true, likeCount: updated?.likeCount ?? pack.likeCount + 1 };
 }
 
 export async function createStarterPack(
