@@ -39,6 +39,7 @@ export type SerializedPost = {
   viewsCount: number;
   likedByMe: boolean;
   repostedByMe: boolean;
+  bookmarkedByMe: boolean;
   createdAt: string;
 };
 

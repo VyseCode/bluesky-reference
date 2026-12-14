@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/db";
-import { User, Like, Repost, type PostDoc } from "@/lib/models";
+import { User, Like, Repost, Bookmark, type PostDoc } from "@/lib/models";
 import { publicUser, serializePost, type PublicUser, type SerializedPost } from "@/lib/serialize";
 
 export async function loadUsersById(ids: Types.ObjectId[]): Promise<Map<string, PublicUser>> {
@@ -15,25 +15,33 @@ export async function loadUsersById(ids: Types.ObjectId[]): Promise<Map<string, 
   return map;
 }
 
+export type ViewerReactions = { liked: boolean; reposted: boolean; bookmarked: boolean };
+
 export async function loadViewerReactions(
   viewerId: string | null,
   postIds: Types.ObjectId[],
-): Promise<Map<string, { liked: boolean; reposted: boolean }>> {
-  const map = new Map<string, { liked: boolean; reposted: boolean }>();
-  for (const id of postIds) map.set(id.toString(), { liked: false, reposted: false });
+): Promise<Map<string, ViewerReactions>> {
+  const blank = (): ViewerReactions => ({ liked: false, reposted: false, bookmarked: false });
+  const map = new Map<string, ViewerReactions>();
+  for (const id of postIds) map.set(id.toString(), blank());
   if (!viewerId || postIds.length === 0) return map;
   await connectDB();
-  const [likes, reposts] = await Promise.all([
+  const [likes, reposts, bookmarks] = await Promise.all([
     Like.find({ userId: viewerId, postId: { $in: postIds } }).select("postId").lean(),
     Repost.find({ userId: viewerId, postId: { $in: postIds } }).select("postId").lean(),
+    Bookmark.find({ userId: viewerId, postId: { $in: postIds } }).select("postId").lean(),
   ]);
   for (const l of likes) {
     const key = l.postId.toString();
-    map.set(key, { ...(map.get(key) ?? { liked: false, reposted: false }), liked: true });
+    map.set(key, { ...(map.get(key) ?? blank()), liked: true });
   }
   for (const r of reposts) {
     const key = r.postId.toString();
-    map.set(key, { ...(map.get(key) ?? { liked: false, reposted: false }), reposted: true });
+    map.set(key, { ...(map.get(key) ?? blank()), reposted: true });
+  }
+  for (const b of bookmarks) {
+    const key = b.postId.toString();
+    map.set(key, { ...(map.get(key) ?? blank()), bookmarked: true });
   }
   return map;
 }
@@ -69,7 +77,7 @@ export async function hydratePosts(
 
   return posts.map((post) => {
     const author = authors.get(post.authorId.toString()) ?? null;
-    const reaction = reactions.get(post._id.toString()) ?? { liked: false, reposted: false };
+    const reaction = reactions.get(post._id.toString()) ?? { liked: false, reposted: false, bookmarked: false };
     let quote: SerializedPost | null = null;
     if (post.quoteOfId) {
       const q = quoteMap.get(post.quoteOfId.toString());

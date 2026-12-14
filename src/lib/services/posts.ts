@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { connectDB } from "@/lib/db";
-import { Post, Like, Repost, User, Notification, type PostDoc } from "@/lib/models";
+import { Post, Like, Repost, Bookmark, User, Notification, type PostDoc } from "@/lib/models";
 import { ApiError } from "@/lib/api";
 import { publish } from "@/lib/events";
 import { hydratePosts } from "@/lib/services/hydration";
@@ -174,6 +174,71 @@ export async function toggleRepost(postId: string, userId: string) {
   await notifyIfNeeded(post.authorId.toString(), userId, "repost", postId, "notifyOnRepost");
   publish({ type: "post.reposted", entity: "post", entityId: postId, actorId: userId, occurredAt: new Date().toISOString() });
   return { reposted: true, repostsCount: post.repostsCount + 1 };
+}
+
+/**
+ * Toggle a private bookmark (issue #2). Mirrors toggleLike, but bookmarks are
+ * owner-only: no notification is created, no public counter moves, and the
+ * response deliberately carries no total. Visibility follows the same rules
+ * as likes — a deleted post 404s, and blocked/muted authors are hidden.
+ */
+export async function toggleBookmark(postId: string, userId: string) {
+  await connectDB();
+  if (!Types.ObjectId.isValid(postId)) throw new ApiError("Post not found.", 404, "not_found");
+  const post = await Post.findOne({ _id: postId, deletedAt: null }).select("authorId").lean();
+  if (!post) throw new ApiError("Post not found.", 404, "not_found");
+  const authorId = post.authorId.toString();
+  if (authorId !== userId) {
+    const viewer = await getUserById(userId);
+    const hidden =
+      viewer?.blockedIds?.some((id) => id.toString() === authorId) ||
+      viewer?.mutedIds?.some((id) => id.toString() === authorId);
+    if (hidden) throw new ApiError("Post not found.", 404, "not_found");
+  }
+  const existing = await Bookmark.findOne({ userId, postId });
+  if (existing) {
+    await Bookmark.deleteOne({ _id: existing._id });
+    publish({ type: "post.unbookmarked", entity: "post", entityId: postId, actorId: userId, occurredAt: new Date().toISOString() });
+    return { bookmarked: false };
+  }
+  await Bookmark.create({ userId, postId });
+  publish({ type: "post.bookmarked", entity: "post", entityId: postId, actorId: userId, occurredAt: new Date().toISOString() });
+  return { bookmarked: true };
+}
+
+/**
+ * The viewer's own saved posts, newest-saved first, cursor-paginated on the
+ * Bookmark row (not the post) so ordering survives post edits. Deleted posts
+ * and posts by authors the viewer has since blocked/muted drop out silently.
+ */
+export async function listMyBookmarks(userId: string, cursorRaw: string | null, limitRaw: string | null) {
+  await connectDB();
+  const limit = clampLimit(limitRaw);
+  const cursor = decodeCursor(cursorRaw);
+  const filter: Record<string, unknown> = { userId, ...cursorFilter(cursor) };
+  const rows = await Bookmark.find(filter)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(limit + 1)
+    .select("postId createdAt")
+    .lean();
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const postIds = page.map((b) => b.postId);
+  const posts = (await Post.find({ _id: { $in: postIds }, deletedAt: null })
+    .select(POST_SELECT)
+    .lean()) as unknown as LeanPost[];
+  const viewer = await getUserById(userId);
+  const hiddenAuthors = new Set([
+    ...((viewer?.blockedIds ?? []).map((id) => id.toString())),
+    ...((viewer?.mutedIds ?? []).map((id) => id.toString())),
+  ]);
+  const byId = new Map(posts.map((p) => [p._id.toString(), p]));
+  const ordered = postIds
+    .map((id) => byId.get(id.toString()))
+    .filter((p): p is LeanPost => Boolean(p) && !hiddenAuthors.has(p!.authorId.toString()));
+  const items = await hydratePosts(ordered, userId);
+  const last = page[page.length - 1];
+  return { items, nextCursor: hasMore && last ? encodeCursor(last.createdAt, last._id.toString()) : null };
 }
 
 export async function listUserPosts(
