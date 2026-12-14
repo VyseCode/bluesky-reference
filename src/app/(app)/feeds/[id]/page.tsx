@@ -7,8 +7,8 @@ import { apiGet, apiPost } from "@/lib/api-client";
 import type { Feed, MeUser, Paged, SerializedPost } from "@/lib/types";
 import { PostCard } from "@/components/PostCard";
 import { AnalyticsPanel } from "@/components/AnalyticsPanel";
-import { Button, EmptyState, ErrorState, SkeletonPost, useToasts, Toasts } from "@/components/ui/primitives";
-import { BackIcon } from "@/components/icons";
+import { Button, EmptyState, ErrorState, SkeletonPost, formatCount, useToasts, Toasts } from "@/components/ui/primitives";
+import { BackIcon, HeartIcon } from "@/components/icons";
 
 export default function FeedDetailPage() {
   const params = useParams<{ id: string }>();
@@ -54,6 +54,20 @@ export default function FeedDetailPage() {
       window.clearTimeout(t);
     };
   }, [load]);
+
+  const toggleLike = async () => {
+    if (!feed) return;
+    const prevLiked = Boolean(feed.likedByMe);
+    const prevCount = feed.likeCount;
+    setFeed({ ...feed, likedByMe: !prevLiked, likeCount: Math.max(0, prevCount + (prevLiked ? -1 : 1)) });
+    try {
+      const res = await apiPost<{ liked: boolean; likeCount: number }>(`/api/feeds/${feed.id}/like`);
+      setFeed((prev) => (prev ? { ...prev, likedByMe: res.liked, likeCount: res.likeCount } : prev));
+    } catch (err) {
+      setFeed((prev) => (prev ? { ...prev, likedByMe: prevLiked, likeCount: prevCount } : prev));
+      push(err instanceof Error ? err.message : "Could not update like.", "error");
+    }
+  };
 
   const togglePin = async () => {
     if (!feed) return;
@@ -101,6 +115,15 @@ export default function FeedDetailPage() {
             by {feed.owner ? `@${feed.owner.handle}` : "someone"}
           </p>
         </div>
+        <button
+          type="button"
+          aria-label={feed.likedByMe ? "Unlike feed" : "Like feed"}
+          aria-pressed={Boolean(feed.likedByMe)}
+          onClick={toggleLike}
+          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[14px] transition-colors hover:text-like ${feed.likedByMe ? "text-like" : "text-text-secondary"}`}
+        >
+          <HeartIcon size={17} filled={Boolean(feed.likedByMe)} /> {formatCount(feed.likeCount)}
+        </button>
         <Button size="sm" variant={feed.pinned ? "outline" : "secondary"} onClick={togglePin} aria-pressed={Boolean(feed.pinned)}>
           {feed.pinned ? "Pinned" : "Pin feed"}
         </Button>
